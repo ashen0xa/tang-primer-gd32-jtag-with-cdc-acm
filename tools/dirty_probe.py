@@ -43,6 +43,7 @@ def stats(dev):
     print(f'EP1={ep1:#06x} RX={states[(ep1 >> 12) & 3]} pending={ep1 >> 15} '
           f'EP2={ep2:#06x} TX={states[(ep2 >> 4) & 3]} ISTR={istr:#06x}')
     print(f'queued={queue} busy={busy} paused={paused} forced={forced}', flush=True)
+    return outs
 
 
 def tms(bits):
@@ -53,6 +54,36 @@ def tms(bits):
         buf.extend((4, 22, v, 4, 22, v | 2))
     buf.extend((4, 22, v, 0))
     return bytes(buf)
+
+
+def usb_only(dev, pattern, count, gap_us):
+    # No FREQ, no TAP activity, no reset. Verify the endpoint consumed the
+    # stream by following it with one INFO and checking packet counters.
+    sizes = {'mixed': (4, 64), 'short': (4,), 'full': (64,)}[pattern]
+    before = stats(dev) if dev.bcdDevice == 0x0101 else None
+    phase = 'STOP'
+    try:
+        for i in range(count):
+            n = sizes[i % len(sizes)]
+            if dev.write(1, bytes(n), timeout=1000) != n:
+                raise ValueError('short OUT')
+            if gap_us:
+                time.sleep(gap_us / 1e6)
+        phase = 'INFO OUT'
+        if dev.write(1, b'\x01\x00', timeout=1000) != 2:
+            raise ValueError('short INFO')
+        phase = 'INFO IN'
+        if not bytes(dev.read(0x82, 64, timeout=1000)).startswith(b'DJTAG2\n'):
+            raise ValueError('unexpected INFO reply')
+        if before is not None:
+            got = (stats(dev) - before) & 0xffffffff
+            if got != count + 1:
+                raise ValueError(f'firmware saw {got} OUTs, expected {count+1}')
+    except (OSError, ValueError) as exc:
+        print(f'FAIL {pattern} {phase} STOP index={i+1} size={n}: {exc}', flush=True)
+        status(dev)
+        raise SystemExit(1) from exc
+    print(f'PASS {pattern} {count} STOP packets and INFO')
 
 
 def run(dev, khz, gap_us=0):
@@ -159,6 +190,9 @@ def swd(elf):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--usb-only', choices=('short', 'full', 'mixed'),
+                      help='send STOP packets and check INFO, no TCK activity')
+    parser.add_argument('--count', type=int, default=4096, help='STOP packets for --usb-only')
     mode.add_argument('--swd', metavar='ELF', help='print OpenOCD snapshot commands only')
     mode.add_argument('--run', type=int, nargs='+', metavar='KHZ',
                         help='take over TAP and run each frequency in kHz')
@@ -166,6 +200,8 @@ def main():
     args = parser.parse_args()
     if args.gap_us < 0 or any(not 100 <= k <= 1000 for k in args.run or ()):
         parser.error('use 100..1000 kHz and a nonnegative delay')
+    if args.count <= 0:
+        parser.error('use a positive count')
     if args.swd:
         return swd(args.swd)
     import usb.core
@@ -177,10 +213,12 @@ def main():
     try:
         if not status(dev):
             raise SystemExit(1)
-        if args.run:
+        if args.run or args.usb_only:
             if dev.manufacturer != 'Tang Primer' or dev.product != 'DirtyJTAG + UART':
                 raise SystemExit('Unexpected firmware')
             usb.util.claim_interface(dev, 0)
+            if args.usb_only:
+                return usb_only(dev, args.usb_only, args.count, args.gap_us)
             for khz in args.run:
                 run(dev, khz, args.gap_us)
     finally:
