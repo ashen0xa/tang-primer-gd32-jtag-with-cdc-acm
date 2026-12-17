@@ -20,7 +20,7 @@
 #include <libopencm3/cm3/common.h>
 #include <libopencm3/stm32/memorymap.h>
 
-#if defined(STM32F0)
+#if defined(STM32F0) || defined(GD32F1X0)
 #       include <libopencm3/stm32/f0/usart.h>
 #elif defined(STM32F1)
 #       include <libopencm3/stm32/f1/usart.h>

@@ -22,7 +22,7 @@
 
 #if defined(STM32F0)
 #       include <libopencm3/stm32/f0/spi.h>
-#elif defined(STM32F1)
+#elif defined(STM32F1) || defined(GD32F1X0)
 #       include <libopencm3/stm32/f1/spi.h>
 #elif defined(STM32F2)
 #       include <libopencm3/stm32/f2/spi.h>

@@ -652,3 +652,9 @@ void rcc_backupdomain_reset(void)
 
 /**@}*/
 
+
+/* GD32F1x0 with default APB clock sources selected. */
+uint32_t rcc_get_usart_clk_freq(uint32_t usart)
+{
+	return usart == USART1_BASE ? rcc_apb2_frequency : rcc_apb1_frequency;
+}
