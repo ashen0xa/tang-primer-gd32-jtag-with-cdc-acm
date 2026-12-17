@@ -315,6 +315,9 @@ static void test_usb(void) {
     for (unsigned i = 0; i < 9; i++)
         send_out(1, (uint8_t[]){3, 8, i}, 3);
     assert(nak[1]);
+    assert(get(0xc1, 0x53, 0, 0, 24, buf) == 24);
+    assert(buf[18] == 8 && buf[19] && buf[20] && buf[22] == 3 && buf[23] == 3);
+    assert(nak[1]);
     for (unsigned i = 0; i < 9; i++)
         assert(read_in(2, buf) == 1 && buf[0] == 255 - i);
     assert(!nak[1]);

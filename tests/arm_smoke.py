@@ -148,6 +148,11 @@ def smoke(path):
     p.out(1, b'\x01\x00')
     assert p.io[USB+4] & 0xb000 == 0x3000, 'EP1 stranded after DIR mismatch'
     assert p.receive(2).startswith(b'DJTAG2\n')
+    p.out(0, pack('<BBHHH', 0xc1, 0x53, 0, 0, 24), setup=True)
+    report = unpack_from('<IIIHHH6B', p.receive(0))
+    assert report[:3] == (2, 2, 1) and report[3] & 0x3000 == 0x3000, report
+    assert report[6:] == (0, 0, 0, 0, 1, 2), report
+    p.out(0, b'')
     p.out(0, pack('<BBHHH', 33, 34, 3, 1, 0), setup=True)
     assert p.receive(0) == b''
     assert p.io[0x4001380c] == 625 and p.io[PB] & 0xf000 == 0xa000

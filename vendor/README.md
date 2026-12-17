@@ -13,3 +13,8 @@ Local changes on 2026-12-17 are isolated in the commits after the import.
 - Check configuration descriptor indices and guard interface requests before SET_CONFIGURATION.
 
 The upstream library is LGPL-3.0-or-later. Original headers and license texts are included. The bundle supplies the source and build instructions for rebuilding and relinking with modified library code. No Anlogic binary, dapboot binary or third-party JTAG firmware source is included.
+
+The experimental USB diagnostic branch checks the completion bits on data
+endpoints and counts conflicts with ISTR.DIR. The Arm test deliberately injects
+a conflicting DIR bit. This tests a failure mechanism, without establishing
+that the silicon produced that condition on a physical board.

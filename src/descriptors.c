@@ -12,7 +12,7 @@
      .bMaxPacketSize0 = 64,                                                                        \
      .idVendor = vid,                                                                              \
      .idProduct = pid,                                                                             \
-     .bcdDevice = 0x0100,                                                                          \
+     .bcdDevice = (pid == 0xc0ca ? 0x0101 : 0x0100),                                               \
      .iManufacturer = 1,                                                                           \
      .iProduct = 2,                                                                                \
      .iSerialNumber = 3,                                                                           \

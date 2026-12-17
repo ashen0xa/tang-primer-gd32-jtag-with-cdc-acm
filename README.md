@@ -126,3 +126,34 @@ The [openFPGALoader DirtyJTAG driver examined](https://github.com/trabucayre/ope
 `make test` exercises 7,936 modeled scans over all lengths from 1 through 496 bits, including write-only transfers, malformed commands, TAP exit, USER debounce, USB control, CDC backpressure and the [Anlogic cable](https://github.com/trabucayre/openFPGALoader/blob/552c8e200093d52a29b058d1438f805ea1080b50/src/anlogicCable.cpp) exchange. `make test-arm` executes both linked Thumb images with simulated peripherals, covering startup, USB slots, UART ISR, SPI loopback and reboot flags. Neither test measures hardware timing.
 
 Original work is under the [MIT license](LICENSE). The bundled libopencm3 subset retains its [LGPL terms](vendor/libopencm3/COPYING.LGPL3). USB IDs are used for compatibility with existing host software. This is an independent firmware project.
+
+## Diagnosing a bulk timeout
+
+Stop the loader at its first failure. Before resetting the board, run
+`python3 tools/dirty_probe.py` (PyUSB and libusb). It leaves JTAG alone.
+Standard GET_STATUS reports a halt (STALL) but cannot distinguish NAK from
+VALID. Version 0x0101 also supplies a read-only snapshot via interface 0
+(request 0xc1/0x53, value 0, 24 bytes). Use the script from this checkout.
+
+- RX=NAK, pending=0, paused=0, forced=0 persisting between snapshots is
+  unexpected. No OUT buffer is armed and no packet awaits processing.
+- RX=NAK, queued=8 and paused=1 means the firmware is applying backpressure.
+  Check for unread replies on 0x82. One additional reply may be in flight.
+- RX=VALID indicates the device was ready at sampling time. Capture usbmon
+  around the first failed transfer to check the actual host traffic.
+- dir_mismatch counts contradictory transfer direction and endpoint flags
+  on non-control endpoints. The experimental driver uses the slot flags
+  if only one direction completed. A nonzero count does not identify the
+  cause by itself. ISTR is sampled during the diagnostic control transfer.
+- On an unresponsive device, generate OpenOCD commands with
+  `python3 tools/dirty_probe.py --swd build/open-drain/primer.elf` using
+  the exact ELF for the installed image. Run them in a connected session
+  without resetting. They halt the core briefly and then resume it.
+
+Once the probe is responding, run `python3 tools/dirty_probe.py --run 400 600`
+(frequencies in kHz). This resets the TAP, checks IDCODE, generates clock
+bursts, and exercises write-only transfers in idle. It sends no FPGA
+programming instructions. Repeat with `--gap-us 500` to slow host submission
+without changing the requested clock within a packet. A timeout can affect
+the transfer following the command that got stuck. Never blindly retry
+individual JTAG packets because this could issue duplicate clocks.

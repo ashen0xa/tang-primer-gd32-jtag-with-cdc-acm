@@ -3,6 +3,11 @@
 #include "probe.h"
 #include "console.h"
 #include <string.h>
+#ifndef MODEL
+#include <libopencm3/stm32/st_usbfs.h>
+extern uint8_t st_usbfs_force_nak[8];
+extern volatile uint32_t st_usbfs_dir_mismatches;
+#endif
 
 static enum mode persona;
 static usbd_device *dev;
@@ -23,11 +28,36 @@ enum { QUEUE = 8 };
 static struct packet replies[QUEUE];
 static unsigned head, tail;
 
+// Lifetime packet counts survive USB reconfiguration, not a processor reset.
+// All fields are little-endian, read on demand from the polling thread.
+struct diagnostics {
+    uint32_t out_packets, in_packets, mismatches;
+    uint16_t ep1, ep2, istr;
+    uint8_t queued, busy, paused, forced, last_op, last_size;
+};
+_Static_assert(sizeof(struct diagnostics) == 24, "USB diagnostics wire format");
+static struct diagnostics diag;
+
+static void snapshot(uint8_t *buf) {
+#ifndef MODEL
+    diag.ep1 = *USB_EP_REG(DIRTY_OUT);
+    diag.ep2 = *USB_EP_REG(JTAG_IN & 127);
+    diag.istr = *USB_ISTR_REG;
+    diag.forced = st_usbfs_force_nak[DIRTY_OUT];
+    diag.mismatches = st_usbfs_dir_mismatches;
+#endif
+    diag.queued = head - tail;
+    diag.busy = jtag_busy;
+    diag.paused = jtag_paused;
+    memcpy(buf, &diag, sizeof diag);
+}
+
 static void completed(usbd_device *d, uint8_t ep) {
     (void)d;
-    if ((ep & 0x7f) == (JTAG_IN & 0x7f))
+    if ((ep & 0x7f) == (JTAG_IN & 0x7f)) {
+        diag.in_packets++;
         jtag_busy = false;
-    else
+    } else
         uart_busy = false;
 }
 
@@ -41,6 +71,9 @@ static void on_jtag(usbd_device *d, uint8_t ep) {
         jtag_paused = true;
     }
     unsigned n = usbd_ep_read_packet(d, ep, data, sizeof data);
+    diag.out_packets++;
+    diag.last_size = n;
+    diag.last_op = n ? data[0] : 0;
     if (persona == DIRTY)
         p->size = dirty_packet(data, n, p->bytes);
     else {
@@ -82,6 +115,12 @@ static enum usbd_request_return_codes control_request(usbd_device *d, struct usb
     (void)d;
     if (!configured)
         return USBD_REQ_NEXT_CALLBACK;
+    // A read-only request can still reach EP0 while both bulk pipes are busy.
+    if (persona == DIRTY && r->bmRequestType == 0xc1 && r->bRequest == 0x53 && !r->wIndex &&
+        !r->wValue && r->wLength == sizeof diag && *n == sizeof diag) {
+        snapshot(*data);
+        return USBD_REQ_HANDLED;
+    }
     // Vendor request to interface 0. Complete the status stage before reset.
     if (r->bmRequestType == 0x41 && r->bRequest == 0x52 && !r->wIndex && !r->wLength &&
         r->wValue <= DFU) {

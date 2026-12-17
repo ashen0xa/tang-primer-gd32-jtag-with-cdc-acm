@@ -22,7 +22,27 @@ def status(dev):
         except OSError as exc:
             print(f'EP0 {name} failed: {exc}', flush=True)
             return False
+    if getattr(dev, 'bcdDevice', 0) == 0x0101:
+        try:
+            if dev.manufacturer == 'Tang Primer' and dev.product == 'DirtyJTAG + UART':
+                stats(dev)
+        except (OSError, ValueError) as exc:
+            print(f'No firmware snapshot: {exc}', flush=True)
+            return False
     return True
+
+
+def stats(dev):
+    data = bytes(dev.ctrl_transfer(0xc1, 0x53, 0, 0, 24, timeout=500))
+    if len(data) != 24:
+        raise ValueError('short diagnostic report')
+    (outs, ins, mismatch, ep1, ep2, istr, queue, busy, paused, forced,
+     op, size) = struct.unpack('<IIIHHH6B', data)
+    states = ('DISABLED', 'STALL', 'NAK', 'VALID')
+    print(f'out={outs} in={ins} dir_mismatch={mismatch} last_op={op:#04x} size={size}')
+    print(f'EP1={ep1:#06x} RX={states[(ep1 >> 12) & 3]} pending={ep1 >> 15} '
+          f'EP2={ep2:#06x} TX={states[(ep2 >> 4) & 3]} ISTR={istr:#06x}')
+    print(f'queued={queue} busy={busy} paused={paused} forced={forced}', flush=True)
 
 
 def tms(bits):
