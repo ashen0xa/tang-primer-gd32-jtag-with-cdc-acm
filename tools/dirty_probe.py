@@ -120,6 +120,8 @@ def swd(elf):
               'jtag_busy', 'jtag_paused', 'st_usbfs_force_nak', 'errors', 'dropped')
     if not all(k in symbols for k in fields):
         raise SystemExit('Missing symbols. Use the exact unstripped primer.elf')
+    if 'st_usbfs_dir_mismatches' in symbols:
+        fields += ('st_usbfs_dir_mismatches',)
     print('halt')
     for name in ('pc', 'lr', 'xpsr', 'msp'):
         print('reg', name)

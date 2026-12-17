@@ -29,6 +29,7 @@ class Probe:
         self.io[RCU] = 0x03070003
         self.io[RCU + 4] = 0x13c40a
         self.bytes = []
+        self.invert_dir_once = False
         self.cpu = cpu = u.Uc(u.UC_ARCH_ARM, u.UC_MODE_THUMB | u.UC_MODE_MCLASS)
         cpu.mem_map(0x08000000, 65536)
         cpu.mem_write(APP, binary)
@@ -89,7 +90,11 @@ class Probe:
             for s in range(8):
                 flags = self.io[USB+4*s]
                 if flags & 0x8080:
-                    return 0x8000 | s | (16 if flags & 0x8000 else 0)
+                    direction = 16 if flags & 0x8000 else 0
+                    if self.invert_dir_once and s == 1:
+                        self.invert_dir_once = False
+                        direction ^= 16
+                    return 0x8000 | s | direction
         return self.io[a]
 
     def write(self, cpu, offset, size, v, base):
@@ -136,6 +141,12 @@ class Probe:
 def smoke(path):
     p = Probe(path, False)
     p.out(1, b'\x01\x00')
+    assert p.receive(2).startswith(b'DJTAG2\n')
+    # Fault injection, not an assumption about GD32 silicon. A stale DIR
+    # must not make the driver clear the only pending OUT as an unused IN.
+    p.invert_dir_once = True
+    p.out(1, b'\x01\x00')
+    assert p.io[USB+4] & 0xb000 == 0x3000, 'EP1 stranded after DIR mismatch'
     assert p.receive(2).startswith(b'DJTAG2\n')
     p.out(0, pack('<BBHHH', 33, 34, 3, 1, 0), setup=True)
     assert p.receive(0) == b''

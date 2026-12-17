@@ -254,6 +254,10 @@ uint16_t st_usbfs_ep_read_packet(usbd_device *dev, uint8_t addr,
 	return len;
 }
 
+/* Visible over SWD. Count contradictory snapshots without logging in the
+ * packet path. Do not infer a hardware fault solely from this counter. */
+volatile uint32_t st_usbfs_dir_mismatches;
+
 void st_usbfs_poll(usbd_device *dev)
 {
 	uint16_t istr = *USB_ISTR_REG;
@@ -277,7 +281,23 @@ void st_usbfs_poll(usbd_device *dev)
 			return;
 		}
 
-		if (istr & USB_ISTR_DIR) {
+		/* For a single pending direction on a data endpoint, trust the
+		 * slot itself. In particular an unused IN callback must never
+		 * consume the pending OUT flag without reading its buffer.
+		 * Preserve control sequencing and use DIR when both are set. */
+		bool rx = (istr & USB_ISTR_DIR) != 0;
+		if (ep) {
+			uint16_t flags = GET_REG(USB_EP_REG(ep)) &
+				(USB_EP_RX_CTR | USB_EP_TX_CTR);
+			if (!flags) {
+				return;
+			}
+			if (flags == (rx ? USB_EP_TX_CTR : USB_EP_RX_CTR)) {
+				st_usbfs_dir_mismatches++;
+				rx = !rx;
+			}
+		}
+		if (rx) {
 			/* OUT or SETUP? */
 			if (*USB_EP_REG(ep) & USB_EP_SETUP) {
 				type = USB_TRANSACTION_SETUP;
@@ -292,7 +312,7 @@ void st_usbfs_poll(usbd_device *dev)
 
 		if (dev->user_callback_ctr[ep][type]) {
 			dev->user_callback_ctr[ep][type] (dev, ep);
-		} else {
+		} else if (type == USB_TRANSACTION_OUT) {
 			USB_CLR_EP_RX_CTR(ep);
 		}
 	}
