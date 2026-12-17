@@ -93,8 +93,17 @@ void st_usbfs_ep_setup(usbd_device *dev, uint8_t addr, uint8_t type,
 	uint8_t dir = addr & 0x80;
 	addr &= 0x7f;
 
-	/* Assign address. */
-	USB_SET_EP_ADDR(addr, addr);
+	/* Tang Primer: Anlogic's logical OUT 8 uses physical slot 7.
+	 * The hardware reports the slot in ISTR. Keep callbacks and PMA
+	 * access indexed by that slot, as elsewhere in this driver. */
+	uint8_t logical = addr;
+	if (addr == 8 && !dir) {
+		addr = 7;
+	}
+	if (addr >= 8) {
+		return;
+	}
+	USB_SET_EP_ADDR(addr, logical);
 	USB_SET_EP_TYPE(addr, typelookup[type]);
 
 	if (dir || (addr == 0)) {
@@ -126,6 +135,7 @@ void st_usbfs_endpoints_reset(usbd_device *dev)
 
 	/* Reset all endpoints. */
 	for (i = 1; i < 8; i++) {
+		st_usbfs_force_nak[i] = 0;
 		USB_SET_EP_TX_STAT(i, USB_EP_TX_STAT_DISABLED);
 		USB_SET_EP_RX_STAT(i, USB_EP_RX_STAT_DISABLED);
 	}
@@ -136,6 +146,12 @@ void st_usbfs_ep_stall_set(usbd_device *dev, uint8_t addr,
 				   uint8_t stall)
 {
 	(void)dev;
+	if (addr == 8) {
+		addr = 7;
+	}
+	if ((addr & 0x7f) >= 8) {
+		return;
+	}
 	if (addr == 0) {
 		USB_SET_EP_TX_STAT(addr, stall ? USB_EP_TX_STAT_STALL :
 				   USB_EP_TX_STAT_NAK);
@@ -165,6 +181,12 @@ void st_usbfs_ep_stall_set(usbd_device *dev, uint8_t addr,
 uint8_t st_usbfs_ep_stall_get(usbd_device *dev, uint8_t addr)
 {
 	(void)dev;
+	if (addr == 8) {
+		addr = 7;
+	}
+	if ((addr & 0x7f) >= 8) {
+		return 1;
+	}
 	if (addr & 0x80) {
 		if ((*USB_EP_REG(addr & 0x7F) & USB_EP_TX_STAT) ==
 		    USB_EP_TX_STAT_STALL) {
@@ -238,6 +260,7 @@ void st_usbfs_poll(usbd_device *dev)
 
 	if (istr & USB_ISTR_RESET) {
 		USB_CLR_ISTR_RESET();
+		st_usbfs_force_nak[0] = 0;
 		dev->pm_top = USBD_PM_TOP;
 		_usbd_reset(dev);
 		return;
@@ -246,6 +269,13 @@ void st_usbfs_poll(usbd_device *dev)
 	if (istr & USB_ISTR_CTR) {
 		uint8_t ep = istr & USB_ISTR_EP_ID;
 		uint8_t type;
+
+		if (ep == 8) {
+			ep = 7;
+		}
+		if (ep >= 8) {
+			return;
+		}
 
 		if (istr & USB_ISTR_DIR) {
 			/* OUT or SETUP? */

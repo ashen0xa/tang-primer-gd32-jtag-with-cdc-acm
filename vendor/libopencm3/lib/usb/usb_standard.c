@@ -211,6 +211,9 @@ static enum usbd_request_return_codes usb_standard_get_descriptor(
 		*len = MIN(*len, usbd_dev->desc->bLength);
 		return USBD_REQ_HANDLED;
 	case USB_DT_CONFIGURATION:
+		if (descr_idx >= usbd_dev->desc->bNumConfigurations) {
+			return USBD_REQ_NOTSUPP;
+		}
 		*buf = usbd_dev->ctrl_buf;
 		*len = build_config_descriptor(usbd_dev, descr_idx, *buf, *len);
 		return USBD_REQ_HANDLED;
@@ -630,6 +633,9 @@ enum usbd_request_return_codes _usbd_standard_request(
 	case USB_REQ_TYPE_DEVICE:
 		return _usbd_standard_request_device(usbd_dev, req, buf, len);
 	case USB_REQ_TYPE_INTERFACE:
+		if (!usbd_dev->current_config) {
+			return USBD_REQ_NOTSUPP;
+		}
 		return _usbd_standard_request_interface(usbd_dev, req, buf, len);
 	case USB_REQ_TYPE_ENDPOINT:
 		return _usbd_standard_request_endpoint(usbd_dev, req, buf, len);
