@@ -1,0 +1,2 @@
+set_pin_assignment { uart_rx } { LOCATION = J13; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { uart_tx } { LOCATION = H13; IOSTANDARD = LVCMOS33; }
