@@ -157,3 +157,20 @@ programming instructions. Repeat with `--gap-us 500` to slow host submission
 without changing the requested clock within a packet. A timeout can affect
 the transfer following the command that got stuck. Never blindly retry
 individual JTAG packets because this could issue duplicate clocks.
+
+To reproduce bulk-only failures without touching the TAP, try these on a
+responsive device. They work on the older 0x0100 firmware as well. The
+0x0101 diagnostic build adds the firmware-side packet count check.
+
+```sh
+python3 tools/dirty_probe.py --usb-only mixed
+python3 tools/dirty_probe.py --usb-only short
+python3 tools/dirty_probe.py --usb-only full
+python3 tools/dirty_probe.py --usb-only mixed --gap-us 500
+```
+
+Each command sends 4096 STOP packets (4 bytes, 64 bytes or alternating),
+then one INFO. Stop at the first failure and retain the printed snapshot.
+Recover the device before starting a new comparison. The host gap is an
+extra sleep and may be longer than requested. Passing USB-only tests says
+nothing about the electrical limit of the JTAG pins.

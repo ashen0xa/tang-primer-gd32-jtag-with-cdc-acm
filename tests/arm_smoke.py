@@ -29,6 +29,7 @@ class Probe:
         self.io[RCU] = 0x03070003
         self.io[RCU + 4] = 0x13c40a
         self.bytes = []
+        self.check_release = False
         self.invert_dir_once = False
         self.cpu = cpu = u.Uc(u.UC_ARCH_ARM, u.UC_MODE_THUMB | u.UC_MODE_MCLASS)
         cpu.mem_map(0x08000000, 65536)
@@ -64,9 +65,9 @@ class Probe:
         self.out(0, pack('<BBHHH', 0, 9, 1, 0, 0), setup=True)
         assert self.receive(0) == b''
 
-    def run(self):
+    def run(self, count=25000):
         pc = self.cpu.reg_read(UC_ARM_REG_PC)
-        self.cpu.emu_start(pc | 1, 0, count=25000)
+        self.cpu.emu_start(pc | 1, 0, count=count)
 
     def service_uart(self, status, value=0):
         # Call the linked ISR without the Cortex exception stack protocol.
@@ -108,6 +109,9 @@ class Probe:
         if USB <= a < USB+32:
             old = self.io[a]
             v = ((old ^ v) & 0x7070) | (old & v & 0x8080) | (v & 0x70f)
+            if self.check_release and a == USB+4 and old & 0x8000 and not v & 0x8000:
+                assert v & 0x3000 == 0x3000, 'separate clear and rearm on EP1'
+                assert (v ^ old) & 0x4000 == 0
             if v & 0x8000:
                 v |= old & 0x800
         if a == SPI+12:
@@ -116,7 +120,7 @@ class Probe:
             self.bytes.append(v)
         self.io[a] = v
 
-    def out(self, s, data, setup=False):
+    def out(self, s, data, setup=False, overlap=False):
         ep = USB + 4*s
         assert setup or self.io[ep] & 0x3000 == 0x3000, (s, hex(self.io[ep]))
         start = PMA + self.io[PMA+16*s+8]*2
@@ -124,8 +128,16 @@ class Probe:
         for i in range(0, len(data), 2):
             self.io[start+i*2] = int.from_bytes(data[i:i+2], 'little')
         self.io[PMA+16*s+12] = 0x8400 | len(data)
-        self.io[ep] = (self.io[ep] & ~0x3800) | 0xa000 | (0x800 if setup else 0)
-        self.run()
+        self.io[ep] = ((self.io[ep] ^ 0x4000) & ~0x3800) | 0xa000 | (0x800 if setup else 0)
+        if overlap:
+            for _ in range(200):
+                if self.io[ep] & 0x3000 == 0x3000:
+                    break
+                self.run(16)
+            else:
+                raise AssertionError('OUT not rearmed')
+        else:
+            self.run()
 
     def receive(self, s):
         ep = USB + 4*s
@@ -153,6 +165,24 @@ def smoke(path):
     assert report[:3] == (2, 2, 1) and report[3] & 0x3000 == 0x3000, report
     assert report[6:] == (0, 0, 0, 0, 1, 2), report
     p.out(0, b'')
+    # Replay the reported alternation. Stop the emulation as soon as
+    # the next OUT is armed so the host can fill it during the callback.
+    p.check_release = True
+    for i in range(128):
+        p.out(1, bytes(64 if i % 2 else 4), overlap=True)
+    p.run()
+    p.check_release = False
+    p.out(0, pack('<BBHHH', 0xc1, 0x53, 0, 0, 24), setup=True)
+    report = unpack_from('<IIIHHH6B', p.receive(0))
+    assert report[:3] == (130, 2, 1) and report[6:] == (0, 0, 0, 0, 0, 64), report
+    p.out(0, b'')
+    # Backpressure must still NAK once the TX slot and eight replies fill.
+    for _ in range(9):
+        p.out(1, b'\x01\x00')
+    assert p.io[USB+4] & 0xb000 == 0x2000
+    for _ in range(9):
+        assert p.receive(2).startswith(b'DJTAG2\n')
+    assert p.io[USB+4] & 0xb000 == 0x3000
     p.out(0, pack('<BBHHH', 33, 34, 3, 1, 0), setup=True)
     assert p.receive(0) == b''
     assert p.io[0x4001380c] == 625 and p.io[PB] & 0xf000 == 0xa000

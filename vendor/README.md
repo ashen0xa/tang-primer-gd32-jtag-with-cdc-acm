@@ -18,3 +18,8 @@ The experimental USB diagnostic branch checks the completion bits on data
 endpoints and counts conflicts with ISTR.DIR. The Arm test deliberately injects
 a conflicting DIR bit. This tests a failure mechanism, without establishing
 that the silicon produced that condition on a physical board.
+
+Single-buffer data OUT reception combines clearing CTR_RX and changing
+STAT_RX to VALID in one endpoint register write after consuming the packet.
+Forced NAK and endpoint zero retain their previous handling. Polling also
+leaves the controller register untouched when the SOF mask is unchanged.

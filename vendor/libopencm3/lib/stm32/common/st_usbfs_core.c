@@ -245,10 +245,19 @@ uint16_t st_usbfs_ep_read_packet(usbd_device *dev, uint8_t addr,
 
 	len = MIN(USB_GET_EP_RX_COUNT(addr) & 0x3ff, len);
 	st_usbfs_copy_from_pm(buf, USB_GET_EP_RX_BUFF(addr), len);
-	USB_CLR_EP_RX_CTR(addr);
-
-	if (!st_usbfs_force_nak[addr]) {
-		USB_SET_EP_RX_STAT(addr, USB_EP_RX_STAT_VALID);
+	if (addr && !st_usbfs_force_nak[addr]) {
+		/* Single-buffer data OUT. Consume CTR_RX and return ownership
+		 * to USB with one EPxCS write. STAT is toggle-on-write, CTR is
+		 * write-zero-to-clear. Keep TX completion even if it just arrived. */
+		uint16_t old = GET_REG(USB_EP_REG(addr));
+		uint16_t keep = old & (USB_EP_ADDR | USB_EP_TYPE | USB_EP_KIND);
+		uint16_t change = (old & USB_EP_RX_STAT) ^ USB_EP_RX_STAT_VALID;
+		SET_REG(USB_EP_REG(addr), keep | USB_EP_TX_CTR | change);
+	} else {
+		USB_CLR_EP_RX_CTR(addr);
+		if (!st_usbfs_force_nak[addr]) {
+			USB_SET_EP_RX_STAT(addr, USB_EP_RX_STAT_VALID);
+		}
 	}
 
 	return len;
@@ -338,9 +347,10 @@ void st_usbfs_poll(usbd_device *dev)
 		}
 	}
 
-	if (dev->user_callback_sof) {
-		*USB_CNTR_REG |= USB_CNTR_SOFM;
-	} else {
-		*USB_CNTR_REG &= ~USB_CNTR_SOFM;
+	/* Avoid rewriting the controller on every idle poll. */
+	uint16_t ctl = GET_REG(USB_CNTR_REG);
+	uint16_t sof = dev->user_callback_sof ? USB_CNTR_SOFM : 0;
+	if ((ctl & USB_CNTR_SOFM) != sof) {
+		SET_REG(USB_CNTR_REG, (ctl & ~USB_CNTR_SOFM) | sof);
 	}
 }
